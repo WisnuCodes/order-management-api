@@ -110,30 +110,32 @@ class CartController extends Controller
 
     public function checkout(Request $request): JsonResponse
     {
-        $buyer = clone $request->user(); // clone to avoid modifying original instance if not needed, or just use it directly
-        // actually better to query fresh user to get latest balance
-        $buyer = \App\Models\User::find($request->user()->user_id);
-        $buyerId = $buyer->user_id;
+        $buyerId = $request->user()->user_id;
 
-        $items = Cart::with(['product.seller'])->where('buyer_id', $buyerId)->get();
-
-        if ($items->isEmpty()) {
-            return $this->errorResponse('Keranjang kosong', 400);
-        }
-
-        // Calculate total amount
-        $totalAmount = 0;
-        foreach ($items as $item) {
-            $totalAmount += ((float) $item->product->price * $item->quantity);
-        }
-
-        // Check if buyer has enough balance
-        if ($buyer->balance < $totalAmount) {
-            return $this->errorResponse('Saldo Anda tidak mencukupi untuk melakukan checkout. Total: Rp ' . number_format($totalAmount, 0, ',', '.'), 400);
-        }
-
-        \Illuminate\Support\Facades\DB::beginTransaction();
+        DB::beginTransaction();
         try {
+            // Lock the buyer before reading the cart, so a second checkout waits and then sees what is left.
+            $buyer = User::whereKey($buyerId)->lockForUpdate()->firstOrFail();
+
+            $items = Cart::with(['product.seller'])->where('buyer_id', $buyerId)->get();
+
+            if ($items->isEmpty()) {
+                DB::rollBack();
+                return $this->errorResponse('Keranjang kosong', 400);
+            }
+
+            // Calculate total amount
+            $totalAmount = 0;
+            foreach ($items as $item) {
+                $totalAmount += ((float) $item->product->price * $item->quantity);
+            }
+
+            // Check if buyer has enough balance
+            if ($buyer->balance < $totalAmount) {
+                DB::rollBack();
+                return $this->errorResponse('Saldo Anda tidak mencukupi untuk melakukan checkout. Total: Rp ' . number_format($totalAmount, 0, ',', '.'), 400);
+            }
+
             // Deduct buyer balance
             $buyer->balance -= $totalAmount;
             $buyer->save();
@@ -154,22 +156,21 @@ class CartController extends Controller
                 // Add balance to Seller
                 $seller = $item->product->seller;
                 if ($seller) {
-                    $seller->balance += $subtotal;
-                    $seller->save();
+                    $seller->increment('balance', $subtotal);
                 }
             }
 
             // Kosongkan cart
             Cart::where('buyer_id', $buyerId)->delete();
 
-            \Illuminate\Support\Facades\DB::commit();
+            DB::commit();
 
             return $this->successResponse(
                 ['orders_created' => count($orders)],
                 'Checkout berhasil! Saldo terpotong Rp ' . number_format($totalAmount, 0, ',', '.') . ' dan pesanan langsung diproses.'
             );
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\DB::rollBack();
+            DB::rollBack();
             return $this->errorResponse('Terjadi kesalahan saat memproses checkout: ' . $e->getMessage(), 500);
         }
     }

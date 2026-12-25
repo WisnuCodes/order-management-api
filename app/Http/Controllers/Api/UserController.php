@@ -7,10 +7,17 @@ use App\Models\User;
 use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Controllers\HasMiddleware;
 
-class UserController extends Controller
+class UserController extends Controller implements HasMiddleware
 {
     use ApiResponse;
+
+    // Emails and balances are for admins only.
+    public static function middleware(): array
+    {
+        return AdminController::middleware();
+    }
 
     public function index(Request $request): JsonResponse
     {

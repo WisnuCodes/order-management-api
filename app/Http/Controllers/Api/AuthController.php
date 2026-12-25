@@ -22,8 +22,7 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:User,email',
             'password' => 'required|string|min:8',
-            'role' => 'nullable|string',
-            'balance' => 'nullable|numeric|min:0'
+            'role' => 'nullable|in:buyer,seller',
         ]);
 
         $otp = sprintf("%06d", mt_rand(1, 999999));
@@ -38,7 +37,7 @@ class AuthController extends Controller
             'email' => $request->email,
             'password' => Hash::make($request->password),
             'role' => $request->role ?? 'buyer',
-            'balance' => $request->balance ?? 0,
+            'balance' => 0,
             'otp_code' => $otp,
             'otp_expires_at' => Carbon::now()->addMinutes(10),
         ]);
